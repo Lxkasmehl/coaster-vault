@@ -6,6 +6,9 @@ import { ScanPage } from './pages/ScanPage'
 import { CollectionPage } from './pages/CollectionPage'
 import { BreweriesPage } from './pages/BreweriesPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { IntakePage } from './pages/IntakePage'
+import { IntakeDetailPage } from './pages/IntakeDetailPage'
+import { IntakeScanPage } from './pages/IntakeScanPage'
 
 function ProtectedLayout() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)()
@@ -18,6 +21,9 @@ function ProtectedLayout() {
           <Route path="/scan" element={<ScanPage />} />
           <Route path="/collection" element={<CollectionPage />} />
           <Route path="/breweries" element={<BreweriesPage />} />
+          <Route path="/intake" element={<IntakePage />} />
+          <Route path="/intake/:breweryId" element={<IntakeDetailPage />} />
+          <Route path="/intake/:breweryId/scan" element={<IntakeScanPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/scan" replace />} />
         </Routes>

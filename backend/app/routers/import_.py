@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, UploadFile, File
+from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
 import io
 import aiosqlite
 from app.database import get_db
@@ -20,24 +20,51 @@ def _parse_shapes(code: str) -> list[str]:
     return [SHAPE_MAP[c] for c in str(code).upper() if c in SHAPE_MAP]
 
 
+def _read_xlsx(content: bytes) -> list[tuple]:
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+    ws = wb.active
+    return list(ws.iter_rows(min_row=2, values_only=True))
+
+
+def _read_xls(content: bytes) -> list[tuple]:
+    try:
+        import xlrd
+    except ImportError:
+        raise HTTPException(status_code=500, detail="xlrd nicht installiert – .xls wird nicht unterstützt")
+    wb = xlrd.open_workbook(file_contents=content)
+    ws = wb.sheet_by_index(0)
+    result = []
+    for r in range(1, ws.nrows):
+        row = tuple(ws.cell_value(r, c) if c < ws.ncols else None for c in range(max(ws.ncols, 3)))
+        result.append(row)
+    return result
+
+
 @router.post("/excel", response_model=ImportResult)
 async def import_excel(
     _: CurrentUser,
     db: aiosqlite.Connection = Depends(get_db),
     file: UploadFile = File(...),
 ):
-    import openpyxl
-
     content = await file.read()
-    wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
-    ws = wb.active
+    filename = (file.filename or "").lower()
+
+    try:
+        if filename.endswith(".xls") and not filename.endswith(".xlsx"):
+            rows = _read_xls(content)
+        else:
+            rows = _read_xlsx(content)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Datei konnte nicht gelesen werden: {e}")
 
     inserted = 0
     updated = 0
     skipped = 0
     errors = []
 
-    rows = list(ws.iter_rows(min_row=2, values_only=True))
     for i, row in enumerate(rows, start=2):
         try:
             if not row or not row[0]:
@@ -50,7 +77,8 @@ async def import_excel(
                 continue
 
             try:
-                count = int(row[1]) if row[1] is not None else 0
+                # xlrd returns floats for numeric cells (20 → 20.0); int(float(...)) handles both
+                count = int(float(row[1])) if row[1] not in (None, "") else 0
             except (ValueError, TypeError):
                 count = 0
 
@@ -76,7 +104,7 @@ async def import_excel(
                 inserted += 1
 
         except Exception as e:
-            errors.append(f"Row {i}: {e}")
+            errors.append(f"Zeile {i}: {e}")
 
     await db.commit()
     return ImportResult(inserted=inserted, updated=updated, skipped=skipped, errors=errors)

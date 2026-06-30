@@ -63,3 +63,84 @@
   margin-top: 12px;
   text-align: center;
 }
+
+.hiddenInput {
+  display: none;
+}
+
+/* Brewery autocomplete */
+.breweryWrapper {
+  position: relative;
+}
+
+.dropdown {
+  position: absolute;
+  top: calc(100% - 4px);
+  left: 0;
+  right: 0;
+  background: var(--surface2);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  z-index: 10;
+  box-shadow: var(--shadow);
+}
+
+.dropdownItem {
+  display: block;
+  width: 100%;
+  padding: 10px 14px;
+  text-align: left;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.dropdownItem:last-child { border-bottom: none; }
+.dropdownItem:hover { background: var(--surface); }
+
+/* Selected brewery chip */
+.selectedChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(232, 184, 75, 0.15);
+  border: 1px solid var(--accent);
+  border-radius: 20px;
+  padding: 4px 10px;
+  font-size: 13px;
+  color: var(--accent);
+}
+
+.chipClear {
+  background: transparent;
+  color: var(--accent);
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+/* Shape selector */
+.shapeRow {
+  display: flex;
+  gap: 8px;
+}
+
+.shapeBtn {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  background: var(--surface2);
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  transition: border-color 0.15s;
+}
+
+.shapeBtnActive {
+  border-color: var(--accent);
+  color: var(--text);
+}

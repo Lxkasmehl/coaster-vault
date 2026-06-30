@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     shared_password_hash: str = ""  # bcrypt hash, set via env
 
     duplicate_threshold: float = 0.92
+    partial_threshold: float = 0.80
     brewery_match_threshold: float = 0.85
 
     clip_model: str = "ViT-B-32"

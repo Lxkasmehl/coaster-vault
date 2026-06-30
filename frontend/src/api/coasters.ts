@@ -33,6 +33,7 @@ export interface ScanResult {
     description: string | null
   }
   scan_token: string
+  match_source: 'clip_full' | 'clip_partial' | 'ocr' | 'none' | null
 }
 
 export const listCoasters = (params?: { brewery_id?: number; shape?: string; page?: number; page_size?: number }) =>

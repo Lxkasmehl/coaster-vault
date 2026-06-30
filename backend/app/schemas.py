@@ -117,6 +117,7 @@ class ScanResult(BaseModel):
     matched_brewery: Optional[MatchedBrewery] = None
     detected: DetectedFields
     scan_token: str
+    match_source: Optional[Literal["clip_full", "clip_partial", "ocr", "none"]] = None
 
 
 class ScanConfirmOverrides(BaseModel):

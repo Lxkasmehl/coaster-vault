@@ -2,10 +2,11 @@ import { NavLink } from 'react-router-dom'
 import styles from './BottomNav.module.css'
 
 const TABS = [
-  { to: '/scan', label: 'Scan', icon: '📷' },
-  { to: '/collection', label: 'Sammlung', icon: '🗂️' },
-  { to: '/breweries', label: 'Brauereien', icon: '🍺' },
-  { to: '/settings', label: 'Einstellungen', icon: '⚙️' },
+  { to: '/scan',       label: 'Scan',       icon: '📷' },
+  { to: '/collection', label: 'Sammlung',   icon: '🗂️' },
+  { to: '/breweries',  label: 'Brauereien', icon: '🍺' },
+  { to: '/intake',     label: 'Einpflegen', icon: '📥' },
+  { to: '/settings',   label: 'Mehr',          icon: '⚙️' },
 ]
 
 export function BottomNav() {

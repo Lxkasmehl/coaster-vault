@@ -1,15 +1,30 @@
-import { useState } from 'react'
+import { useState, useRef, useEffect, type ChangeEvent } from 'react'
 import { CameraCapture } from '../components/Camera/CameraCapture'
 import { analyzeScan, confirmScan, type ScanResult } from '../api/coasters'
+import { listBreweries } from '../api/breweries'
 import styles from './ScanPage.module.css'
 
-type Step =
-  | 'capture_front'
-  | 'capture_back'
-  | 'analyzing'
-  | 'review'
-  | 'confirming'
-  | 'done'
+type Step = 'capture_front' | 'capture_back' | 'analyzing' | 'review' | 'confirming' | 'done'
+
+type BreweryOption = { id: number; name: string }
+
+const STATUS_LABELS: Record<string, { label: string; cls: string; hint: string }> = {
+  duplicate_clip:  { label: 'Duplikat erkannt',    cls: 'status-duplicate', hint: 'Beide Seiten stimmen mit einem vorhandenen Bierdeckel überein.' },
+  duplicate_one:   { label: 'Mögliches Duplikat',  cls: 'status-duplicate', hint: 'Eine Seite stimmt stark überein. Vielleicht ein Duplikat?' },
+  existing_clip:   { label: 'Brauerei erkannt',    cls: 'status-existing',  hint: 'Eine Seite ähnelt einem bekannten Bierdeckel – gleiche Brauerei, möglicherweise neues Design.' },
+  existing_ocr:    { label: 'Brauerei per Text',   cls: 'status-existing',  hint: 'Brauerei wurde per Texterkennung gefunden. Bitte überprüfen.' },
+  new_brewery:     { label: 'Neue Brauerei',        cls: 'status-new',       hint: 'Kein Treffer – bitte Brauereinamen eingeben oder suchen.' },
+}
+
+function getStatusKey(result: ScanResult): string {
+  if (result.status === 'duplicate') {
+    return result.match_source === 'clip_full' ? 'duplicate_clip' : 'duplicate_one'
+  }
+  if (result.status === 'existing_brewery') {
+    return result.match_source === 'ocr' ? 'existing_ocr' : 'existing_clip'
+  }
+  return 'new_brewery'
+}
 
 export function ScanPage() {
   const [step, setStep] = useState<Step>('capture_front')
@@ -17,10 +32,52 @@ export function ScanPage() {
   const [frontPreview, setFrontPreview] = useState<string | null>(null)
   const [backPreview, setBackPreview] = useState<string | null>(null)
   const [result, setResult] = useState<ScanResult | null>(null)
-  const [breweryNameOverride, setBreweryNameOverride] = useState('')
+
+  // Brewery selection
+  const [breweryInput, setBreweryInput] = useState('')
+  const [selectedBrewery, setSelectedBrewery] = useState<BreweryOption | null>(null)
+  const [breweryOptions, setBreweryOptions] = useState<BreweryOption[]>([])
+  const [showDropdown, setShowDropdown] = useState(false)
+
+  const [shapeOverride, setShapeOverride] = useState<string | null>(null)
   const [notes, setNotes] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [savedCoasterId, setSavedCoasterId] = useState<number | null>(null)
+
+  // Single hidden file input for gallery uploads
+  const galleryRef = useRef<HTMLInputElement>(null)
+  const galleryCallbackRef = useRef<((blob: Blob) => void) | null>(null)
+
+  const openGallery = (cb: (blob: Blob) => void) => {
+    galleryCallbackRef.current = cb
+    galleryRef.current?.click()
+  }
+
+  const handleGalleryChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (file) galleryCallbackRef.current?.(file)
+    e.target.value = ''
+  }
+
+  // Brewery autocomplete — debounced, min 2 chars
+  useEffect(() => {
+    if (!breweryInput || breweryInput.length < 2) {
+      setBreweryOptions([])
+      setShowDropdown(false)
+      return
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const res = await listBreweries({ q: breweryInput, page_size: 6 })
+        const opts = res.items.map((b) => ({ id: b.id, name: b.name }))
+        setBreweryOptions(opts)
+        setShowDropdown(opts.length > 0)
+      } catch {
+        setBreweryOptions([])
+      }
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [breweryInput])
 
   const reset = () => {
     setStep('capture_front')
@@ -28,7 +85,11 @@ export function ScanPage() {
     setFrontPreview(null)
     setBackPreview(null)
     setResult(null)
-    setBreweryNameOverride('')
+    setBreweryInput('')
+    setSelectedBrewery(null)
+    setBreweryOptions([])
+    setShowDropdown(false)
+    setShapeOverride(null)
     setNotes('')
     setError(null)
     setSavedCoasterId(null)
@@ -53,7 +114,10 @@ export function ScanPage() {
     try {
       const res = await analyzeScan(front, back)
       setResult(res)
-      setBreweryNameOverride(res.detected.brewery_name || res.matched_brewery?.name || '')
+      const initial = res.matched_brewery ?? null
+      setSelectedBrewery(initial)
+      setBreweryInput(initial?.name ?? res.detected.brewery_name ?? '')
+      setShapeOverride(res.detected.shape ?? null)
       setStep('review')
     } catch {
       setError('Analyse fehlgeschlagen. Bitte nochmal versuchen.')
@@ -61,22 +125,25 @@ export function ScanPage() {
     }
   }
 
-  const handleConfirm = async (action: 'mark_duplicate' | 'add_to_brewery' | 'create_brewery') => {
+  const onBreweryInputChange = (value: string) => {
+    setBreweryInput(value)
+    setSelectedBrewery(null) // typing clears the selection
+  }
+
+  const selectBreweryOption = (b: BreweryOption) => {
+    setSelectedBrewery(b)
+    setBreweryInput(b.name)
+    setShowDropdown(false)
+  }
+
+  const handleSave = async () => {
     if (!result) return
     setStep('confirming')
     try {
-      const payload: Parameters<typeof confirmScan>[0] = {
-        scan_token: result.scan_token,
-        action,
-        overrides: { notes: notes || undefined },
-      }
-      if (action === 'add_to_brewery' && result.matched_brewery) {
-        payload.brewery_id = result.matched_brewery.id
-      }
-      if (action === 'create_brewery') {
-        payload.brewery_name = breweryNameOverride
-      }
-      const coaster = await confirmScan(payload)
+      const overrides = { notes: notes || undefined, shape: shapeOverride || undefined }
+      const coaster = selectedBrewery
+        ? await confirmScan({ scan_token: result.scan_token, action: 'add_to_brewery', brewery_id: selectedBrewery.id, overrides })
+        : await confirmScan({ scan_token: result.scan_token, action: 'create_brewery', brewery_name: breweryInput, overrides })
       setSavedCoasterId(coaster.id)
       setStep('done')
     } catch {
@@ -85,156 +152,229 @@ export function ScanPage() {
     }
   }
 
-  if (step === 'capture_front') {
-    return (
-      <div className={styles.page}>
-        <h2 className={styles.heading}>Vorderseite fotografieren</h2>
-        <CameraCapture onCapture={handleFront} label="Vorderseite aufnehmen" />
-        {error && <p className={styles.error}>{error}</p>}
-      </div>
-    )
+  const handleMarkDuplicate = async () => {
+    if (!result) return
+    setStep('confirming')
+    try {
+      const coaster = await confirmScan({ scan_token: result.scan_token, action: 'mark_duplicate' })
+      setSavedCoasterId(coaster.id)
+      setStep('done')
+    } catch {
+      setError('Fehler.')
+      setStep('review')
+    }
   }
 
-  if (step === 'capture_back') {
-    return (
-      <div className={styles.page}>
-        <div className={styles.preview}>
-          {frontPreview && <img src={frontPreview} alt="Vorderseite" className={styles.thumb} />}
-          <p className={styles.hint}>Vorderseite erfasst ✓</p>
+  const isDuplicate = result?.status === 'duplicate'
+  const statusKey = result ? getStatusKey(result) : 'new_brewery'
+  const statusInfo = STATUS_LABELS[statusKey]
+
+  return (
+    <>
+      {/* Hidden gallery input — rendered once, always in DOM */}
+      <input
+        ref={galleryRef}
+        type="file"
+        accept="image/*"
+        className={styles.hiddenInput}
+        onChange={handleGalleryChange}
+      />
+
+      {step === 'capture_front' && (
+        <div className={styles.page}>
+          <h2 className={styles.heading}>Vorderseite</h2>
+          <CameraCapture onCapture={handleFront} label="Vorderseite aufnehmen" />
+          <button
+            className="btn btn-ghost btn-full"
+            style={{ marginTop: 12 }}
+            onClick={() => openGallery(handleFront)}
+          >
+            Aus Galerie hochladen
+          </button>
+          {error && <p className={styles.error}>{error}</p>}
         </div>
-        <h2 className={styles.heading}>Rückseite fotografieren (optional)</h2>
-        <CameraCapture onCapture={handleBack} label="Rückseite aufnehmen" />
-        <button className="btn btn-ghost btn-full" style={{ marginTop: 12 }} onClick={skipBack}>
-          Überspringen
-        </button>
-      </div>
-    )
-  }
+      )}
 
-  if (step === 'analyzing') {
-    return (
-      <div className={styles.center}>
-        <div className="spinner" />
-        <p style={{ marginTop: 20, color: 'var(--text-muted)' }}>Analysiere Bierdeckel...</p>
-      </div>
-    )
-  }
-
-  if ((step === 'review' || step === 'confirming') && result) {
-    const isNew = result.status === 'new_brewery'
-    const isExisting = result.status === 'existing_brewery'
-    const isDuplicate = result.status === 'duplicate'
-
-    return (
-      <div className={styles.page}>
-        <h2 className={styles.heading}>Ergebnis</h2>
-
-        <div className={styles.previewRow}>
-          {frontPreview && <img src={frontPreview} alt="Vorderseite" className={styles.previewImg} />}
-          {backPreview && <img src={backPreview} alt="Rückseite" className={styles.previewImg} />}
+      {step === 'capture_back' && (
+        <div className={styles.page}>
+          <div className={styles.preview}>
+            {frontPreview && <img src={frontPreview} alt="Vorderseite" className={styles.thumb} />}
+            <p className={styles.hint}>Vorderseite erfasst ✓</p>
+          </div>
+          <h2 className={styles.heading}>Rückseite (optional)</h2>
+          <CameraCapture onCapture={handleBack} label="Rückseite aufnehmen" />
+          <button
+            className="btn btn-ghost btn-full"
+            style={{ marginTop: 12 }}
+            onClick={() => openGallery(handleBack)}
+          >
+            Aus Galerie hochladen
+          </button>
+          <button className="btn btn-ghost btn-full" style={{ marginTop: 8 }} onClick={skipBack}>
+            Überspringen
+          </button>
         </div>
+      )}
 
-        <div className="card" style={{ marginBottom: 16 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-            <span
-              className={`status-badge ${isDuplicate ? 'status-duplicate' : isExisting ? 'status-existing' : 'status-new'}`}
-            >
-              {isDuplicate ? 'Duplikat erkannt' : isExisting ? 'Brauerei bekannt' : 'Neue Brauerei'}
-            </span>
-            <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>
-              {Math.round(result.confidence * 100)}% Konfidenz
-            </span>
+      {step === 'analyzing' && (
+        <div className={styles.center}>
+          <div className="spinner" />
+          <p style={{ marginTop: 20, color: 'var(--text-muted)' }}>Analysiere Bierdeckel...</p>
+        </div>
+      )}
+
+      {(step === 'review' || step === 'confirming') && result && (
+        <div className={styles.page}>
+          <h2 className={styles.heading}>Ergebnis</h2>
+
+          <div className={styles.previewRow}>
+            {frontPreview && <img src={frontPreview} alt="Vorderseite" className={styles.previewImg} />}
+            {backPreview && <img src={backPreview} alt="Rückseite" className={styles.previewImg} />}
           </div>
 
-          <label style={{ fontSize: 13, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>
-            Brauerei
-          </label>
-          <input
-            className="input"
-            value={breweryNameOverride}
-            onChange={(e) => setBreweryNameOverride(e.target.value)}
-            placeholder="Brauerei-Name"
-            style={{ marginBottom: 12 }}
-          />
+          <div className="card" style={{ marginBottom: 16 }}>
+            {/* Status badge + confidence */}
+            <div style={{ marginBottom: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                <span className={`status-badge ${statusInfo.cls}`}>{statusInfo.label}</span>
+                <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>
+                  {Math.round(result.confidence * 100)}%
+                </span>
+              </div>
+              <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>{statusInfo.hint}</p>
+            </div>
 
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
-            {result.detected.shape && (
-              <>
-                <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>Form:</span>
-                <span className="shape-badge">{result.detected.shape}</span>
-              </>
+            {/* Brewery input with autocomplete */}
+            <label style={{ fontSize: 13, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>
+              Brauerei
+            </label>
+            <div className={styles.breweryWrapper}>
+              <input
+                className="input"
+                value={breweryInput}
+                onChange={(e) => onBreweryInputChange(e.target.value)}
+                onFocus={() => setShowDropdown(breweryOptions.length > 0)}
+                onBlur={() => setTimeout(() => setShowDropdown(false), 150)}
+                placeholder="Brauereiname suchen oder eingeben…"
+                style={{ marginBottom: selectedBrewery ? 6 : 12 }}
+              />
+              {showDropdown && (
+                <div className={styles.dropdown}>
+                  {breweryOptions.map((b) => (
+                    <button
+                      key={b.id}
+                      className={styles.dropdownItem}
+                      onMouseDown={() => selectBreweryOption(b)}
+                    >
+                      {b.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Selected brewery chip */}
+            {selectedBrewery && (
+              <div className={styles.selectedChip} style={{ marginBottom: 12 }}>
+                <span>✓ {selectedBrewery.name}</span>
+                <button
+                  className={styles.chipClear}
+                  onClick={() => { setSelectedBrewery(null); setBreweryInput('') }}
+                  title="Auswahl aufheben"
+                >
+                  ×
+                </button>
+              </div>
             )}
+
+            {/* Shape selector */}
+            <div style={{ marginBottom: 12 }}>
+              <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 6 }}>Form</div>
+              <div className={styles.shapeRow}>
+                {[
+                  { code: 'R', label: 'Rund' },
+                  { code: 'E', label: 'Eckig' },
+                  { code: 'O', label: 'Oval' },
+                  { code: 'X', label: 'Unförmig' },
+                ].map(({ code, label }) => (
+                  <button
+                    key={code}
+                    title={label}
+                    className={`${styles.shapeBtn} ${shapeOverride === code ? styles.shapeBtnActive : ''}`}
+                    onClick={() => setShapeOverride(shapeOverride === code ? null : code)}
+                  >
+                    <span className="shape-badge" style={{ opacity: shapeOverride === code ? 1 : 0.4 }}>
+                      {code}
+                    </span>
+                    <span style={{ fontSize: 11 }}>{label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Country (read-only) */}
             {result.detected.country && (
-              <span style={{ fontSize: 13, color: 'var(--text-muted)', marginLeft: 8 }}>
-                {result.detected.country}
-              </span>
+              <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
+                Land: {result.detected.country}
+              </p>
             )}
+
+            {/* Notes */}
+            <label style={{ fontSize: 13, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>
+              Notizen (optional)
+            </label>
+            <input
+              className="input"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="z.B. Besonderheiten"
+            />
           </div>
 
-          <label style={{ fontSize: 13, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>
-            Notizen (optional)
-          </label>
-          <input
-            className="input"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="z.B. Besonderheiten"
-          />
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {isDuplicate && (
-            <button
-              className="btn btn-danger btn-full"
-              disabled={step === 'confirming'}
-              onClick={() => handleConfirm('mark_duplicate')}
-            >
-              Als Duplikat markieren (nicht speichern)
-            </button>
-          )}
-          {(isExisting || isDuplicate) && result.matched_brewery && (
+          {/* Action buttons */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {isDuplicate && (
+              <button
+                className="btn btn-danger btn-full"
+                disabled={step === 'confirming'}
+                onClick={handleMarkDuplicate}
+              >
+                Als Duplikat markieren (nicht speichern)
+              </button>
+            )}
             <button
               className="btn btn-primary btn-full"
               disabled={step === 'confirming'}
-              onClick={() => handleConfirm('add_to_brewery')}
+              onClick={handleSave}
             >
-              Zu „{result.matched_brewery.name}" hinzufügen
+              {selectedBrewery
+                ? `Zu „${selectedBrewery.name}" hinzufügen`
+                : breweryInput
+                ? `Neue Brauerei „${breweryInput}" anlegen`
+                : 'Neue Brauerei anlegen'}
             </button>
-          )}
-          {(isNew || isExisting) && (
-            <button
-              className="btn btn-secondary btn-full"
-              disabled={step === 'confirming'}
-              onClick={() => handleConfirm('create_brewery')}
-            >
-              Als neue Brauerei speichern
-            </button>
-          )}
+          </div>
+
+          {error && <p className={styles.error}>{error}</p>}
+
+          <button className="btn btn-ghost btn-full" style={{ marginTop: 16 }} onClick={reset}>
+            Abbrechen
+          </button>
         </div>
+      )}
 
-        {error && <p className={styles.error}>{error}</p>}
-
-        <button className="btn btn-ghost btn-full" style={{ marginTop: 16 }} onClick={reset}>
-          Abbrechen
-        </button>
-      </div>
-    )
-  }
-
-  if (step === 'done') {
-    return (
-      <div className={styles.center}>
-        <div style={{ fontSize: 64 }}>✅</div>
-        <h2 style={{ marginTop: 12 }}>Gespeichert!</h2>
-        {savedCoasterId && (
-          <p style={{ color: 'var(--text-muted)', marginTop: 4 }}>Bierdeckel #{savedCoasterId}</p>
-        )}
-        <button className="btn btn-primary" style={{ marginTop: 24 }} onClick={reset}>
-          Weiteren scannen
-        </button>
-      </div>
-    )
-  }
-
-  return null
+      {step === 'done' && (
+        <div className={styles.center}>
+          <div style={{ fontSize: 64 }}>✅</div>
+          <h2 style={{ marginTop: 12 }}>Gespeichert!</h2>
+          {savedCoasterId && (
+            <p style={{ color: 'var(--text-muted)', marginTop: 4 }}>Bierdeckel #{savedCoasterId}</p>
+          )}
+          <button className="btn btn-primary" style={{ marginTop: 24 }} onClick={reset}>
+            Weiteren scannen
+          </button>
+        </div>
+      )}
+    </>
+  )
 }

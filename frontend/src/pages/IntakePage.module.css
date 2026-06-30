@@ -1,0 +1,52 @@
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.row {
+  padding: 14px 16px;
+}
+
+.done {
+  opacity: 0.6;
+}
+
+.rowHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+
+.name {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.progress {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+/* Progress bar */
+.bar {
+  height: 6px;
+  background: var(--border);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.barFill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 3px;
+  transition: width 0.3s ease;
+}
+
+.doneLabel {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--success);
+  font-weight: 500;
+}
