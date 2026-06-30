@@ -1,0 +1,36 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    volumes:
+      - coaster_db:/app/data/db
+      - coaster_images:/app/data/images
+    environment:
+      - DATABASE_URL=sqlite+aiosqlite:///./data/db/coasters.db
+      - IMAGE_DIR=./data/images
+      - JWT_SECRET=${JWT_SECRET}
+      - SHARED_USERNAME=${SHARED_USERNAME:-admin}
+      - SHARED_PASSWORD_HASH=${SHARED_PASSWORD_HASH}
+      - DUPLICATE_THRESHOLD=${DUPLICATE_THRESHOLD:-0.92}
+      - BREWERY_MATCH_THRESHOLD=${BREWERY_MATCH_THRESHOLD:-0.85}
+    expose:
+      - "8000"
+
+  nginx:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - coaster_images:/app/data/images:ro
+    depends_on:
+      - backend
+
+volumes:
+  coaster_db:
+  coaster_images:

@@ -1,0 +1,10 @@
+.env
+backend/data/
+frontend/node_modules/
+frontend/dist/
+__pycache__/
+*.pyc
+.DS_Store
+*.db
+
+CLAUDE.md
