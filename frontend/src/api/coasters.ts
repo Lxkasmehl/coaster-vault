@@ -45,6 +45,11 @@ export const getCoaster = (id: number) =>
 export const deleteCoaster = (id: number) =>
   client.delete(`/coasters/${id}`)
 
+export const updateCoaster = (
+  id: number,
+  data: Partial<Pick<Coaster, 'brewery_id' | 'shape' | 'country' | 'description' | 'notes'>>
+) => client.patch<Coaster>(`/coasters/${id}`, data).then((r) => r.data)
+
 export const analyzeScan = (front: Blob, back?: Blob | null): Promise<ScanResult> => {
   const form = new FormData()
   form.append('front', front, 'front.jpg')

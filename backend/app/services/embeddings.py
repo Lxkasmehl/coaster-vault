@@ -66,6 +66,11 @@ class EmbeddingIndex:
         self.ids.append((coaster_id, side))
         self.matrix = np.vstack([self.matrix, vec[np.newaxis, :]]) if len(self.ids) > 1 else vec[np.newaxis, :]
 
+    def remove(self, coaster_id: int):
+        keep = [i for i, (cid, _) in enumerate(self.ids) if cid != coaster_id]
+        self.ids = [self.ids[i] for i in keep]
+        self.matrix = self.matrix[keep] if keep else np.empty((0, 512), dtype=np.float32)
+
     def search(self, query_vec: np.ndarray, top_k: int = 1) -> list[tuple[float, int, str]]:
         """Returns list of (score, coaster_id, side) sorted by score desc."""
         if self.matrix.shape[0] == 0:

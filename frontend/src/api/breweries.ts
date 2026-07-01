@@ -31,3 +31,6 @@ export const createBrewery = (data: { name: string; country?: string }) =>
 
 export const updateBrewery = (id: number, data: Partial<Brewery>) =>
   client.patch<Brewery>(`/breweries/${id}`, data).then((r) => r.data)
+
+export const deleteBrewery = (id: number) =>
+  client.delete(`/breweries/${id}`)

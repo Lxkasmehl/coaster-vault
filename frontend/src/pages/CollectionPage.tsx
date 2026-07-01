@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { listCoasters, type Coaster, imageUrl } from '../api/coasters'
+import { CoasterDetailModal } from '../components/Coaster/CoasterDetailModal'
 import styles from './CollectionPage.module.css'
 
 const SHAPES: { code: string; label: string }[] = [
@@ -8,46 +9,6 @@ const SHAPES: { code: string; label: string }[] = [
   { code: 'O', label: 'Oval' },
   { code: 'X', label: 'Unförmig' },
 ]
-
-function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })
-}
-
-function CoasterDetail({ coaster, onClose }: { coaster: Coaster; onClose: () => void }) {
-  return (
-    <div className={styles.overlay} onClick={onClose}>
-      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-        <button className={styles.closeBtn} onClick={onClose}>✕</button>
-
-        <div className={styles.modalImages}>
-          {coaster.front_image && (
-            <img src={imageUrl(coaster.front_image)} alt="Vorderseite" className={styles.modalImg} />
-          )}
-          {coaster.back_image && (
-            <img src={imageUrl(coaster.back_image)} alt="Rückseite" className={styles.modalImg} />
-          )}
-        </div>
-
-        <div className={styles.modalInfo}>
-          <h3 className={styles.modalBrewery}>{coaster.brewery_name || '–'}</h3>
-          <div className={styles.modalMeta}>
-            {coaster.shape && (
-              <span className="shape-badge">{coaster.shape}</span>
-            )}
-            {coaster.country && (
-              <span className={styles.metaItem}>{coaster.country}</span>
-            )}
-            <span className={styles.metaItem}>#{coaster.id}</span>
-            <span className={styles.metaItem}>{formatDate(coaster.created_at)}</span>
-          </div>
-          {coaster.notes && (
-            <p className={styles.modalNotes}>{coaster.notes}</p>
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
 
 export function CollectionPage() {
   const [coasters, setCoasters] = useState<Coaster[]>([])
@@ -149,7 +110,21 @@ export function CollectionPage() {
         )}
       </div>
 
-      {selected && <CoasterDetail coaster={selected} onClose={() => setSelected(null)} />}
+      {selected && (
+        <CoasterDetailModal
+          coaster={selected}
+          onClose={() => setSelected(null)}
+          onUpdated={(updated) => {
+            setCoasters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)))
+            setSelected(updated)
+          }}
+          onDeleted={(id) => {
+            setCoasters((prev) => prev.filter((c) => c.id !== id))
+            setTotal((t) => Math.max(0, t - 1))
+            setSelected(null)
+          }}
+        />
+      )}
     </>
   )
 }

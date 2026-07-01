@@ -16,3 +16,7 @@ easyocr==1.7.2
 rapidfuzz==3.10.1
 python-dotenv==1.0.1
 httpx==0.28.1
+apscheduler==3.10.4
+google-api-python-client==2.154.0
+google-auth==2.36.0
+google-auth-oauthlib==1.2.1

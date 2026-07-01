@@ -7,9 +7,10 @@ import aiosqlite
 from app.database import get_db
 from app.auth import CurrentUser
 from app.schemas import ScanResult, ScanConfirm, CoasterOut
-from app.services import recognition
+from app.services import recognition, activity
 from app.services.embeddings import embedding_to_blob, embedding_index
 from app.services.image_utils import strip_exif
+from app.services.brewery_ops import get_or_create_brewery
 from app.config import settings
 
 router = APIRouter(prefix="/scan", tags=["scan"])
@@ -55,18 +56,13 @@ async def confirm(
         brewery_id = body.brewery_id
     else:  # create_brewery
         name = (body.brewery_name or cached.result.detected.brewery_name or "Unknown").strip()
-        normalized = name.lower()
-        async with db.execute("SELECT id FROM breweries WHERE name_normalized = ?", (normalized,)) as cur:
-            existing = await cur.fetchone()
-        if existing:
-            brewery_id = existing["id"]
-        else:
-            async with db.execute(
-                "INSERT INTO breweries (name, name_normalized) VALUES (?, ?) RETURNING id",
-                (name, normalized),
-            ) as cur:
-                row = await cur.fetchone()
-                brewery_id = row[0]
+        brewery_id, brewery_created = await get_or_create_brewery(db, name)
+        if brewery_created:
+            await activity.log_action(
+                db, "brewery", brewery_id, "create",
+                summary=f"Neue Brauerei „{name}“ beim Scannen angelegt",
+                after={"name": name},
+            )
 
     # Apply overrides
     overrides = body.overrides or {}
@@ -101,6 +97,14 @@ async def confirm(
             "INSERT INTO coaster_embeddings (coaster_id, side, embedding) VALUES (?, 'back', ?)",
             (coaster_id, embedding_to_blob(cached.back_vec)),
         )
+
+    async with db.execute("SELECT name FROM breweries WHERE id = ?", (brewery_id,)) as cur:
+        brewery_row = await cur.fetchone()
+    await activity.log_action(
+        db, "coaster", coaster_id, "create",
+        summary=f"Bierdeckel #{coaster_id} zu „{brewery_row['name'] if brewery_row else brewery_id}“ hinzugefügt",
+        after={"brewery_id": brewery_id, "shape": shape},
+    )
 
     await db.commit()
 

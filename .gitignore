@@ -1,4 +1,7 @@
 .env
+gdrive-service-account.json
+gdrive-oauth-client.json
+gdrive-oauth-token.json
 backend/data/
 frontend/node_modules/
 frontend/dist/
@@ -8,3 +11,4 @@ __pycache__/
 *.db
 
 CLAUDE.md
+Bier.xls

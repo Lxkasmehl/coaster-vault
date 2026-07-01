@@ -7,7 +7,8 @@ from pathlib import Path
 from app.config import settings
 from app.database import run_migrations
 from app.services.embeddings import embedding_index, blob_to_embedding
-from app.routers import auth, breweries, coasters, scan, import_
+from app.services.scheduler import start_scheduler, stop_scheduler
+from app.routers import auth, breweries, coasters, scan, import_, activity, backup
 
 
 @asynccontextmanager
@@ -36,7 +37,11 @@ async def lifespan(app: FastAPI):
     # Ensure image dir exists
     settings.image_dir.mkdir(parents=True, exist_ok=True)
 
+    start_scheduler()
+
     yield
+
+    stop_scheduler()
 
 
 app = FastAPI(title="Coaster Vault", lifespan=lifespan)
@@ -54,6 +59,8 @@ app.include_router(breweries.router, prefix="/api")
 app.include_router(coasters.router, prefix="/api")
 app.include_router(scan.router, prefix="/api")
 app.include_router(import_.router, prefix="/api")
+app.include_router(activity.router, prefix="/api")
+app.include_router(backup.router, prefix="/api")
 
 
 @app.get("/api/health")

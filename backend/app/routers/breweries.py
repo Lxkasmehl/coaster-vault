@@ -3,8 +3,12 @@ import aiosqlite
 from app.database import get_db
 from app.auth import CurrentUser
 from app.schemas import BreweryCreate, BreweryUpdate, BreweryOut, BreweryListResponse
+from app.services import activity
+from app.services.brewery_ops import get_or_create_brewery, soft_delete_brewery
 
 router = APIRouter(prefix="/breweries", tags=["breweries"])
+
+_UPDATABLE_FIELDS = ("name", "country", "description")
 
 
 def _normalize(name: str) -> str:
@@ -67,18 +71,21 @@ async def get_brewery(brewery_id: int, _: CurrentUser, db: aiosqlite.Connection 
 @router.post("", response_model=BreweryOut, status_code=201)
 async def create_brewery(body: BreweryCreate, _: CurrentUser, db: aiosqlite.Connection = Depends(get_db)):
     normalized = _normalize(body.name)
-    async with db.execute("SELECT id FROM breweries WHERE name_normalized = ?", (normalized,)) as cur:
+    async with db.execute(
+        "SELECT id FROM breweries WHERE name_normalized = ? AND deleted_at IS NULL", (normalized,)
+    ) as cur:
         existing = await cur.fetchone()
     if existing:
         raise HTTPException(status_code=409, detail="Brewery already exists")
 
-    async with db.execute(
-        """INSERT INTO breweries (name, name_normalized, country, description, legacy_count)
-           VALUES (?, ?, ?, ?, ?) RETURNING id""",
-        (body.name, normalized, body.country, body.description, body.legacy_count),
-    ) as cur:
-        row = await cur.fetchone()
-        new_id = row[0]
+    new_id, _created = await get_or_create_brewery(
+        db, body.name, body.country, body.description, body.legacy_count
+    )
+    await activity.log_action(
+        db, "brewery", new_id, "create",
+        summary=f"Neue Brauerei „{body.name}“ angelegt",
+        after=body.model_dump(),
+    )
     await db.commit()
     return await get_brewery(new_id, _, db)
 
@@ -91,6 +98,15 @@ async def update_brewery(
     if not fields:
         return await get_brewery(brewery_id, _, db)
 
+    async with db.execute(
+        f"SELECT {', '.join(_UPDATABLE_FIELDS)} FROM breweries WHERE id = ? AND deleted_at IS NULL",
+        (brewery_id,),
+    ) as cur:
+        before_row = await cur.fetchone()
+    if not before_row:
+        raise HTTPException(status_code=404, detail="Brewery not found")
+    before = {k: before_row[k] for k in fields}
+
     if "name" in fields:
         fields["name_normalized"] = _normalize(fields["name"])
 
@@ -99,15 +115,35 @@ async def update_brewery(
     await db.execute(
         f"UPDATE breweries SET {set_clause}, updated_at = datetime('now') WHERE id = ?", values
     )
+    await activity.log_action(
+        db, "brewery", brewery_id, "update",
+        summary=f"Brauerei #{brewery_id} bearbeitet ({', '.join(before)})",
+        before=before, after={k: fields[k] for k in before},
+    )
     await db.commit()
     return await get_brewery(brewery_id, _, db)
 
 
 @router.delete("/{brewery_id}", status_code=204)
 async def delete_brewery(brewery_id: int, _: CurrentUser, db: aiosqlite.Connection = Depends(get_db)):
-    async with db.execute("SELECT COUNT(*) FROM coasters WHERE brewery_id = ?", (brewery_id,)) as cur:
+    async with db.execute(
+        "SELECT name FROM breweries WHERE id = ? AND deleted_at IS NULL", (brewery_id,)
+    ) as cur:
+        row = await cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Brewery not found")
+
+    async with db.execute(
+        "SELECT COUNT(*) FROM coasters WHERE brewery_id = ? AND deleted_at IS NULL", (brewery_id,)
+    ) as cur:
         count = (await cur.fetchone())[0]
     if count > 0:
         raise HTTPException(status_code=409, detail="Cannot delete brewery with coasters")
-    await db.execute("DELETE FROM breweries WHERE id = ?", (brewery_id,))
+
+    await soft_delete_brewery(db, brewery_id)
+    await activity.log_action(
+        db, "brewery", brewery_id, "delete",
+        summary=f"Brauerei „{row['name']}“ gelöscht",
+        before={"name": row["name"]},
+    )
     await db.commit()

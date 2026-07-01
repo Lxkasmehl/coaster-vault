@@ -7,6 +7,11 @@ services:
     volumes:
       - coaster_db:/app/data/db
       - coaster_images:/app/data/images
+      # Run scripts/gdrive_oauth_setup.py locally first (see .env.example), then
+      # uncomment to make the resulting token available to the container:
+      # - ./gdrive-oauth-token.json:/app/gdrive-oauth-token.json:ro
+      # Or, for a Workspace Shared Drive with a service account instead:
+      # - ./gdrive-service-account.json:/app/gdrive-service-account.json:ro
     environment:
       - DATABASE_URL=sqlite+aiosqlite:///./data/db/coasters.db
       - IMAGE_DIR=./data/images
@@ -15,6 +20,11 @@ services:
       - SHARED_PASSWORD_HASH=${SHARED_PASSWORD_HASH}
       - DUPLICATE_THRESHOLD=${DUPLICATE_THRESHOLD:-0.92}
       - BREWERY_MATCH_THRESHOLD=${BREWERY_MATCH_THRESHOLD:-0.85}
+      - GDRIVE_OAUTH_TOKEN_FILE=${GDRIVE_OAUTH_TOKEN_FILE:-}
+      - GDRIVE_SERVICE_ACCOUNT_FILE=${GDRIVE_SERVICE_ACCOUNT_FILE:-}
+      - GDRIVE_FOLDER_ID=${GDRIVE_FOLDER_ID:-}
+      - BACKUP_CRON=${BACKUP_CRON:-0 3 * * 0}
+      - BACKUP_INCLUDE_IMAGES=${BACKUP_INCLUDE_IMAGES:-false}
     expose:
       - "8000"
 

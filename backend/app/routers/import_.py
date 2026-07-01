@@ -1,23 +1,32 @@
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
 import io
+import re
 import aiosqlite
 from app.database import get_db
 from app.auth import CurrentUser
 from app.schemas import ImportResult
+from app.services import activity
 
 router = APIRouter(prefix="/import", tags=["import"])
 
-SHAPE_MAP = {"E": "E", "R": "R", "X": "X", "O": "O"}
+_JUNK_NAME_RE = re.compile(r"^[\*\-_=\s]+$")
+_NUMERIC_NAME_RE = re.compile(r"^[\d.,]+$")
 
 
 def _normalize(name: str) -> str:
     return name.strip().lower()
 
 
-def _parse_shapes(code: str) -> list[str]:
-    if not code:
-        return []
-    return [SHAPE_MAP[c] for c in str(code).upper() if c in SHAPE_MAP]
+def _is_junk_row(name: str) -> bool:
+    """Older exports of the spreadsheet had a trailing "Gesamt" total row plus
+    "****"-style separator rows and a stray bare number - none of those are breweries."""
+    if name.lower() == "gesamt":
+        return True
+    if _JUNK_NAME_RE.match(name):
+        return True
+    if _NUMERIC_NAME_RE.match(name):
+        return True
+    return False
 
 
 def _read_xlsx(content: bytes) -> list[tuple]:
@@ -72,7 +81,7 @@ async def import_excel(
                 continue
 
             name = str(row[0]).strip()
-            if not name:
+            if not name or _is_junk_row(name):
                 skipped += 1
                 continue
 
@@ -81,6 +90,9 @@ async def import_excel(
                 count = int(float(row[1])) if row[1] not in (None, "") else 0
             except (ValueError, TypeError):
                 count = 0
+
+            code_cell = row[2] if len(row) > 2 else None
+            code = str(code_cell).strip().lower() if code_cell not in (None, "") else None
 
             normalized = _normalize(name)
 
@@ -92,19 +104,28 @@ async def import_excel(
             if existing:
                 new_count = max(existing["legacy_count"], count)
                 await db.execute(
-                    "UPDATE breweries SET legacy_count = ?, updated_at = datetime('now') WHERE id = ?",
-                    (new_count, existing["id"]),
+                    """UPDATE breweries SET legacy_count = ?,
+                       legacy_shape_codes = COALESCE(?, legacy_shape_codes),
+                       updated_at = datetime('now') WHERE id = ?""",
+                    (new_count, code, existing["id"]),
                 )
                 updated += 1
             else:
                 await db.execute(
-                    "INSERT INTO breweries (name, name_normalized, legacy_count) VALUES (?, ?, ?)",
-                    (name, normalized, count),
+                    """INSERT INTO breweries (name, name_normalized, legacy_count, legacy_shape_codes)
+                       VALUES (?, ?, ?, ?)""",
+                    (name, normalized, count, code),
                 )
                 inserted += 1
 
         except Exception as e:
             errors.append(f"Zeile {i}: {e}")
 
+    if inserted or updated:
+        await activity.log_action(
+            db, "brewery", 0, "create",
+            summary=f"Excel-Import: {inserted} Brauerei(en) angelegt, {updated} aktualisiert, {skipped} übersprungen",
+            after={"inserted": inserted, "updated": updated, "skipped": skipped},
+        )
     await db.commit()
     return ImportResult(inserted=inserted, updated=updated, skipped=skipped, errors=errors)

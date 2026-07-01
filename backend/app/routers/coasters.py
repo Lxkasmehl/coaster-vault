@@ -1,13 +1,16 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 import aiosqlite
-from pathlib import Path
 from app.database import get_db
 from app.auth import CurrentUser
 from app.schemas import CoasterUpdate, CoasterOut, CoasterListResponse
 from app.config import settings
+from app.services import activity
+from app.services.coaster_ops import soft_delete_coaster
 
 router = APIRouter(prefix="/coasters", tags=["coasters"])
+
+_UPDATABLE_FIELDS = ("brewery_id", "shape", "country", "description", "notes")
 
 
 def _row_to_coaster(row: aiosqlite.Row) -> CoasterOut:
@@ -24,7 +27,7 @@ async def list_coasters(
     page_size: int = Query(default=50, ge=1, le=200),
 ):
     offset = (page - 1) * page_size
-    conditions = []
+    conditions = ["c.deleted_at IS NULL"]
     params = []
     if brewery_id is not None:
         conditions.append("c.brewery_id = ?")
@@ -33,7 +36,7 @@ async def list_coasters(
         conditions.append("c.shape = ?")
         params.append(shape)
 
-    where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+    where = "WHERE " + " AND ".join(conditions)
 
     async with db.execute(
         f"""SELECT COUNT(*) FROM coasters c {where}""", params
@@ -65,7 +68,7 @@ async def get_coaster(coaster_id: int, _: CurrentUser, db: aiosqlite.Connection 
         """SELECT c.*, b.name as brewery_name
            FROM coasters c
            LEFT JOIN breweries b ON b.id = c.brewery_id
-           WHERE c.id = ?""",
+           WHERE c.id = ? AND c.deleted_at IS NULL""",
         (coaster_id,),
     ) as cur:
         row = await cur.fetchone()
@@ -81,10 +84,25 @@ async def update_coaster(
     fields = body.model_dump(exclude_none=True)
     if not fields:
         return await get_coaster(coaster_id, _, db)
+
+    async with db.execute(
+        f"SELECT {', '.join(_UPDATABLE_FIELDS)}, brewery_id FROM coasters WHERE id = ? AND deleted_at IS NULL",
+        (coaster_id,),
+    ) as cur:
+        before_row = await cur.fetchone()
+    if not before_row:
+        raise HTTPException(status_code=404, detail="Coaster not found")
+    before = {k: before_row[k] for k in fields}
+
     set_clause = ", ".join(f"{k} = ?" for k in fields)
     values = list(fields.values()) + [coaster_id]
     await db.execute(
         f"UPDATE coasters SET {set_clause}, updated_at = datetime('now') WHERE id = ?", values
+    )
+    await activity.log_action(
+        db, "coaster", coaster_id, "update",
+        summary=f"Bierdeckel #{coaster_id} bearbeitet ({', '.join(fields)})",
+        before=before, after=fields,
     )
     await db.commit()
     return await get_coaster(coaster_id, _, db)
@@ -92,17 +110,26 @@ async def update_coaster(
 
 @router.delete("/{coaster_id}", status_code=204)
 async def delete_coaster(coaster_id: int, _: CurrentUser, db: aiosqlite.Connection = Depends(get_db)):
-    async with db.execute("SELECT front_image, back_image FROM coasters WHERE id = ?", (coaster_id,)) as cur:
+    async with db.execute(
+        """SELECT b.name as brewery_name FROM coasters c
+           LEFT JOIN breweries b ON b.id = c.brewery_id
+           WHERE c.id = ? AND c.deleted_at IS NULL""",
+        (coaster_id,),
+    ) as cur:
         row = await cur.fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Coaster not found")
-    # Delete image files
-    for img_path in [row["front_image"], row["back_image"]]:
-        if img_path:
-            p = settings.image_dir / img_path
-            if p.exists():
-                p.unlink()
-    await db.execute("DELETE FROM coasters WHERE id = ?", (coaster_id,))
+
+    try:
+        snapshot = await soft_delete_coaster(db, coaster_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Coaster not found")
+
+    await activity.log_action(
+        db, "coaster", coaster_id, "delete",
+        summary=f"Bierdeckel #{coaster_id} ({row['brewery_name'] or 'ohne Brauerei'}) gelöscht",
+        before=snapshot,
+    )
     await db.commit()
 
 

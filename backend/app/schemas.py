@@ -143,3 +143,37 @@ class ImportResult(BaseModel):
     updated: int
     skipped: int
     errors: list[str] = []
+
+
+# --- Activity ---
+
+class ActivityLogOut(BaseModel):
+    id: int
+    entity_type: Literal["coaster", "brewery"]
+    entity_id: int
+    action: Literal["create", "update", "delete"]
+    summary: str
+    undone_at: Optional[datetime]
+    created_at: datetime
+    undoable: bool
+
+    class Config:
+        from_attributes = True
+
+
+class ActivityListResponse(BaseModel):
+    items: list[ActivityLogOut]
+    total: int
+    page: int
+    page_size: int
+
+
+# --- Backup ---
+
+class BackupStatus(BaseModel):
+    enabled: bool
+    last_run_at: Optional[datetime] = None
+    last_status: Optional[Literal["success", "error"]] = None
+    last_detail: Optional[str] = None
+    next_run_at: Optional[datetime] = None
+    include_images: bool
